@@ -3,16 +3,15 @@
 namespace App\Http\Controllers;
 
 use App\Models\Layanan;
-use App\Models\Stylist;
-use App\Models\Reservasi;
 use App\Models\Pembayaran;
+use App\Models\Reservasi;
+use App\Models\Stylist;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Str;
 
 class ReservasiController extends Controller
 {
-    // Menampilkan halaman form buat reservasi (/reservasi/buat)
     public function create()
     {
         $layanan = Layanan::with('kategori')->where('status', 'Aktif')->get();
@@ -21,7 +20,6 @@ class ReservasiController extends Controller
         return view('public.booking', compact('layanan', 'stylist'));
     }
 
-    // Menyimpan data reservasi baru
     public function store(Request $request)
     {
         $request->validate([
@@ -29,106 +27,92 @@ class ReservasiController extends Controller
             'id_stylist'        => 'required|exists:stylist,id_stylist',
             'tanggal_reservasi' => 'required|date|after_or_equal:today',
             'jam_reservasi'     => 'required',
-            'catatan'           => 'nullable|string',
+            'addons'            => 'nullable|array',
+            'catatan'           => 'nullable|string|max:500',
         ]);
 
-        // Cek anti double-booking (bentrok jadwal stylist)
+        // Cek bentrok jadwal stylist
         $bentrok = Reservasi::where('id_stylist', $request->id_stylist)
             ->where('tanggal_reservasi', $request->tanggal_reservasi)
             ->where('jam_reservasi', $request->jam_reservasi)
-            ->whereNotIn('status_reservasi', ['Dibatalkan'])
+            ->where('status_reservasi', '!=', 'Dibatalkan')
             ->exists();
 
         if ($bentrok) {
-            return back()->withInput()->with('error', 'Maaf, stylist sudah terisi pada tanggal dan jam tersebut. Silakan pilih jam lain.');
+            return back()
+                ->withInput()
+                ->with('error', 'Maaf, stylist sudah memiliki jadwal pada tanggal dan jam tersebut. Silakan pilih waktu lain.');
         }
 
+        $userId = Auth::user()->id_user ?? Auth::id();
         $layanan = Layanan::findOrFail($request->id_layanan);
         $kode = 'NN-' . date('dmy') . '-' . strtoupper(Str::random(3));
 
+        // Hitung total harga dari layanan utama + add-on (jika dipilih)
+        $totalHarga = $layanan->harga;
+        $listAddon = [];
+
+        if ($request->filled('addons')) {
+            foreach ($request->addons as $item) {
+                $bagian = explode('|', $item);
+                $namaAddon = $bagian[0] ?? '';
+                $hargaAddon = isset($bagian[1]) ? (int) $bagian[1] : 0;
+
+                if ($namaAddon !== '') {
+                    $totalHarga += $hargaAddon;
+                    $listAddon[] = $namaAddon;
+                }
+            }
+        }
+
+        $catatanFinal = $request->catatan;
+        if (!empty($listAddon)) {
+            $infoAddon = 'Add-on: ' . implode(', ', $listAddon);
+            $catatanFinal = $catatanFinal ? $infoAddon . ' | ' . $catatanFinal : $infoAddon;
+        }
+
         $reservasi = Reservasi::create([
             'kode_reservasi'    => $kode,
-            'id_user'           => Auth::id(),
+            'id_user'           => $userId,
             'id_layanan'        => $layanan->id_layanan,
             'id_stylist'        => $request->id_stylist,
             'tanggal_reservasi' => $request->tanggal_reservasi,
             'jam_reservasi'     => $request->jam_reservasi,
-            'total_durasi'      => $layanan->durasi,
-            'biaya_pemesanan'   => 0,
-            'total_harga'       => $layanan->harga,
-            'status_reservasi'  => 'Menunggu Pembayaran',
-            'catatan'           => $request->catatan,
+            'total_harga'       => $totalHarga,
+            'status_reservasi'  => 'Pending',
+            'catatan'           => $catatanFinal,
         ]);
 
         Pembayaran::create([
             'id_reservasi'      => $reservasi->id_reservasi,
-            'metode_pembayaran' => 'Transfer Bank',
-            'total_bayar'       => $layanan->harga,
-            'status_pembayaran' => 'Belum Bayar',
-        ]);
-
-        return redirect()->route('reservasi.pembayaran', $reservasi->kode_reservasi);
-    }
-
-    // Menampilkan halaman pembayaran
-    public function pembayaran($kode)
-    {
-        $reservasi = Reservasi::with(['layanan', 'stylist', 'pembayaran'])
-            ->where('kode_reservasi', $kode)
-            ->where('id_user', Auth::id())
-            ->firstOrFail();
-
-        return view('public.pembayaran', compact('reservasi'));
-    }
-
-    // Proses upload bukti transfer
-    public function uploadBukti(Request $request, $id)
-    {
-        $request->validate([
-            'bukti_pembayaran' => 'required|mimes:jpg,jpeg,png,pdf|max:2048',
-        ]);
-
-        $reservasi = Reservasi::where('id_reservasi', $id)
-            ->where('id_user', Auth::id())
-            ->firstOrFail();
-
-        $file = $request->file('bukti_pembayaran');
-        $namaFile = time() . '_' . $file->getClientOriginalName();
-        $file->move(public_path('uploads/bukti'), $namaFile);
-
-        $reservasi->pembayaran->update([
-            'bukti_pembayaran'  => 'uploads/bukti/' . $namaFile,
-            'tanggal_upload'    => now(),
+            'total_bayar'       => $totalHarga,
             'status_pembayaran' => 'Menunggu Verifikasi',
         ]);
 
-        $reservasi->update([
-            'status_reservasi' => 'Menunggu Verifikasi',
-        ]);
-
-        return back()->with('success', 'Tim Noona akan memverifikasi dalam maksimal 1 jam pada jam operasional.');
+        return redirect()->route('reservasi.riwayat')
+            ->with('success', 'Reservasi berhasil dibuat dengan kode ' . $kode . '! Silakan selesaikan pembayaran.');
     }
 
-    // Menampilkan halaman riwayat reservasi pelanggan
     public function riwayat()
     {
+        $userId = Auth::user()->id_user ?? Auth::id();
         $riwayat = Reservasi::with(['layanan', 'stylist', 'pembayaran'])
-            ->where('id_user', Auth::id())
-            ->latest()
+            ->where('id_user', $userId)
+            ->orderByDesc('created_at')
             ->paginate(10);
 
         return view('public.riwayat', compact('riwayat'));
     }
-    public function dashboard()
+
+    public function batal($id)
     {
         $userId = Auth::user()->id_user ?? Auth::id();
-
-        $reservasiMendatang = \App\Models\Reservasi::with(['layanan', 'stylist', 'pembayaran'])
+        $reservasi = Reservasi::where('id_reservasi', $id)
             ->where('id_user', $userId)
-            ->whereIn('status_reservasi', ['Pending', 'Dikonfirmasi'])
-            ->orderBy('tanggal_reservasi', 'asc')
-            ->first();
+            ->firstOrFail();
 
-        return view('pelanggan.dashboard', compact('reservasiMendatang'));
+        $reservasi->update(['status_reservasi' => 'Dibatalkan']);
+
+        return back()->with('success', 'Reservasi berhasil dibatalkan.');
     }
 }
