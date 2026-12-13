@@ -9,18 +9,23 @@
     <style>
         body { background-color: #FAF7F2; color: #231F20; font-family: 'Plus Jakarta Sans', sans-serif; }
         .serif { font-family: 'Playfair Display', serif; }
-        .step-pill { background: #FFFFFF; border: 1px solid #E6DFD5; border-radius: 14px; padding: 12px 16px; font-size: 0.85rem; }
+        .step-pill { background: #FFFFFF; border: 1px solid #E6DFD5; border-radius: 14px; padding: 12px 16px; font-size: 0.85rem; transition: all 0.2s ease; }
         .step-pill.active { background: #FADCE0; border-color: #231F20; font-weight: 600; }
-        .step-num { display: inline-flex; width: 22px; height: 22px; border-radius: 50%; background: #231F20; color: #fff; font-size: 0.72rem; align-items: center; justify-content: center; margin-right: 6px; }
+        .step-num { display: inline-flex; width: 22px; height: 22px; border-radius: 50%; background: #6c757d; color: #fff; font-size: 0.72rem; align-items: center; justify-content: center; margin-right: 6px; }
+        .step-pill.active .step-num { background: #231F20; }
         .card-salon { background: #FFFFFF; border: 1px solid #E6DFD5; border-radius: 20px; }
         .summary-box { background: #F5EFE6; border: 1px solid #E0D6C8; border-radius: 22px; padding: 24px; position: sticky; top: 24px; }
         .btn-pink { background-color: #F4C2C2; color: #231F20; border: 1px solid #231F20; border-radius: 50px; font-weight: 600; padding: 11px 24px; }
         .btn-pink:hover { background-color: #231F20; color: #fff; }
-        .radio-card input:checked + .card-select { border: 2px solid #231F20; background-color: #F2F7EE; }
+        .radio-card, .addon-card { cursor: pointer; }
+        .radio-card input:checked + .card-select,
+        .addon-card input:checked + .card-select { border: 2px solid #231F20; background-color: #F2F7EE; }
+        .stylist-card { transition: all 0.2s ease; }
+        .stylist-card.auto-selected { border: 2px solid #231F20; background-color: #F2F7EE; }
+        .stylist-card.auto-dimmed { opacity: 0.45; }
     </style>
 </head>
 <body>
-    {{-- Navbar --}}
     <nav class="navbar py-3 border-bottom bg-white">
         <div class="container">
             <a class="navbar-brand serif fs-3 fw-bold lh-1" href="{{ route('beranda') }}">
@@ -38,11 +43,11 @@
 
         {{-- Progress Bar 5 Langkah --}}
         <div class="row g-2 mb-4">
-            <div class="col"><div class="step-pill active"><span class="step-num">1</span>Layanan</div></div>
-            <div class="col"><div class="step-pill"><span class="step-num bg-secondary">2</span>Add-on</div></div>
-            <div class="col"><div class="step-pill"><span class="step-num bg-secondary">3</span>Stylist</div></div>
-            <div class="col"><div class="step-pill"><span class="step-num bg-secondary">4</span>Kalender</div></div>
-            <div class="col"><div class="step-pill"><span class="step-num bg-secondary">5</span>Konfirmasi</div></div>
+            <div class="col"><div class="step-pill active" id="step-layanan"><span class="step-num">1</span>Layanan</div></div>
+            <div class="col"><div class="step-pill" id="step-stylist"><span class="step-num">2</span>Stylist</div></div>
+            <div class="col"><div class="step-pill" id="step-addon"><span class="step-num">3</span>Add-on</div></div>
+            <div class="col"><div class="step-pill" id="step-jadwal"><span class="step-num">4</span>Kalender</div></div>
+            <div class="col"><div class="step-pill" id="step-konfirmasi"><span class="step-num">5</span>Konfirmasi</div></div>
         </div>
 
         @if(session('error'))
@@ -51,18 +56,22 @@
 
         <form action="{{ route('reservasi.store') }}" method="POST">
             @csrf
+            <input type="hidden" name="id_stylist" id="input-id-stylist" required>
+
             <div class="row g-4">
-                {{-- Kolom Kiri: Pilihan Layanan, Stylist, Jadwal, Catatan --}}
                 <div class="col-lg-8">
-                    {{-- Step 1: Layanan --}}
+                    {{-- Step 1: Pilih Perawatan Utama --}}
                     <div class="card-salon p-4 mb-4">
                         <h5 class="serif fw-bold mb-3">01 · Pilih Perawatan Utama</h5>
                         <div class="row g-3">
                             @foreach($layanan as $l)
                             <div class="col-md-6">
-                                <label class="radio-card w-100 cursor-pointer">
+                                <label class="radio-card w-100">
                                     <input type="radio" name="id_layanan" value="{{ $l->id_layanan }}" class="d-none layanan-radio"
-                                           data-nama="{{ $l->nama_layanan }}" data-harga="{{ $l->harga }}" data-durasi="{{ $l->durasi }}" required>
+                                           data-nama="{{ $l->nama_layanan }}"
+                                           data-kategori="{{ $l->kategori->nama_kategori ?? '' }}"
+                                           data-harga="{{ $l->harga }}"
+                                           data-durasi="{{ $l->durasi }}" required>
                                     <div class="card-salon card-select p-3 h-100">
                                         <div class="d-flex justify-content-between text-muted" style="font-size:0.72rem;">
                                             <span>{{ strtoupper($l->kategori->nama_kategori ?? 'PERAWATAN') }}</span>
@@ -78,31 +87,92 @@
                         </div>
                     </div>
 
-                    {{-- Step 3: Stylist --}}
+                    {{-- Step 2: Stylist yang Menangani --}}
                     <div class="card-salon p-4 mb-4">
-                        <h5 class="serif fw-bold mb-3">02 · Kenalan dengan Tangan Ahlinya (Pilih Stylist)</h5>
+                        <h5 class="serif fw-bold mb-2">02 · Stylist yang Menangani</h5>
+                        <p class="text-muted small mb-3" id="stylist-helper-text">
+                            Stylist ahli akan disesuaikan dengan perawatan yang kamu pilih.
+                        </p>
+
                         <div class="row g-2">
                             @foreach($stylist as $s)
                             <div class="col-12">
-                                <label class="radio-card w-100">
-                                    <input type="radio" name="id_stylist" value="{{ $s->id_stylist }}" class="d-none stylist-radio"
-                                           data-nama="{{ $s->nama_stylist }}" required>
-                                    <div class="card-salon card-select p-3 d-flex justify-content-between align-items-center">
-                                        <div>
-                                            <div class="fw-bold">{{ $s->nama_stylist }}</div>
-                                            <div class="text-muted small">{{ $s->spesialisasi }} · ★ 4,9</div>
-                                        </div>
-                                        <span class="badge bg-light text-dark border rounded-pill px-3 py-2">Pilih Stylist</span>
+                                <div class="card-salon p-3 d-flex justify-content-between align-items-center stylist-card"
+                                     data-id="{{ $s->id_stylist }}"
+                                     data-nama="{{ $s->nama_stylist }}"
+                                     data-spesialisasi="{{ strtolower($s->spesialisasi) }}">
+                                    <div>
+                                        <div class="fw-bold">{{ $s->nama_stylist }}</div>
+                                        <div class="text-muted small">{{ $s->spesialisasi }} · ★ 4,9</div>
                                     </div>
-                                </label>
+                                    <span class="badge bg-light text-muted border rounded-pill px-3 py-2 stylist-badge">
+                                        Sesuai Perawatan
+                                    </span>
+                                </div>
                             </div>
                             @endforeach
                         </div>
                     </div>
 
-                    {{-- Step 4 & 5: Jadwal & Catatan --}}
+                    {{-- Step 3: Perawatan Tambahan (Add-on) --}}
+                    <div class="card-salon p-4 mb-4">
+                        <div class="d-flex justify-content-between align-items-center mb-1">
+                            <h5 class="serif fw-bold mb-0">03 · Perawatan Tambahan (Add-on)</h5>
+                            <span class="text-muted small">Opsional</span>
+                        </div>
+                        <p class="text-muted small mb-3">Lengkapi sesi perawatanmu dengan sentuhan ekstra (bisa pilih lebih dari satu atau lewati).</p>
+
+                        <div class="row g-3">
+                            <div class="col-md-6">
+                                <label class="addon-card w-100 h-100">
+                                    <input type="checkbox" name="addons[]" value="Keratin Hair Mask|65000|20" class="d-none addon-checkbox" data-nama="Keratin Hair Mask" data-harga="65000">
+                                    <div class="card-salon card-select p-3 h-100">
+                                        <div class="d-flex justify-content-between text-muted" style="font-size:0.72rem;"><span>ADD-ON</span><span>+20 mnt</span></div>
+                                        <div class="fw-bold my-1">Keratin Hair Mask</div>
+                                        <p class="text-muted small mb-2">Masker nutrisi mendalam agar rambut ekstra lembut dan berkilau.</p>
+                                        <div class="fw-bold">+Rp65.000</div>
+                                    </div>
+                                </label>
+                            </div>
+                            <div class="col-md-6">
+                                <label class="addon-card w-100 h-100">
+                                    <input type="checkbox" name="addons[]" value="Scalp Detox & Mist|70000|20" class="d-none addon-checkbox" data-nama="Scalp Detox & Mist" data-harga="70000">
+                                    <div class="card-salon card-select p-3 h-100">
+                                        <div class="d-flex justify-content-between text-muted" style="font-size:0.72rem;"><span>ADD-ON</span><span>+20 mnt</span></div>
+                                        <div class="fw-bold my-1">Scalp Detox & Mist</div>
+                                        <p class="text-muted small mb-2">Pembersihan kulit kepala dengan uap hangat agar segar dan ringan.</p>
+                                        <div class="fw-bold">+Rp70.000</div>
+                                    </div>
+                                </label>
+                            </div>
+                            <div class="col-md-6">
+                                <label class="addon-card w-100 h-100">
+                                    <input type="checkbox" name="addons[]" value="Cuticle & Hand Spa|50000|15" class="d-none addon-checkbox" data-nama="Cuticle & Hand Spa" data-harga="50000">
+                                    <div class="card-salon card-select p-3 h-100">
+                                        <div class="d-flex justify-content-between text-muted" style="font-size:0.72rem;"><span>ADD-ON</span><span>+15 mnt</span></div>
+                                        <div class="fw-bold my-1">Cuticle & Hand Spa</div>
+                                        <p class="text-muted small mb-2">Perawatan kutikula intensif lengkap dengan scrub dan krim pelembap.</p>
+                                        <div class="fw-bold">+Rp50.000</div>
+                                    </div>
+                                </label>
+                            </div>
+                            <div class="col-md-6">
+                                <label class="addon-card w-100 h-100">
+                                    <input type="checkbox" name="addons[]" value="False Eyelashes|55000|15" class="d-none addon-checkbox" data-nama="False Eyelashes" data-harga="55000">
+                                    <div class="card-salon card-select p-3 h-100">
+                                        <div class="d-flex justify-content-between text-muted" style="font-size:0.72rem;"><span>ADD-ON</span><span>+15 mnt</span></div>
+                                        <div class="fw-bold my-1">False Eyelashes</div>
+                                        <p class="text-muted small mb-2">Pemasangan bulu mata natural untuk menyempurnakan riasan.</p>
+                                        <div class="fw-bold">+Rp55.000</div>
+                                    </div>
+                                </label>
+                            </div>
+                        </div>
+                    </div>
+
+                    {{-- Step 4: Jadwal & Catatan --}}
                     <div class="card-salon p-4">
-                        <h5 class="serif fw-bold mb-3">03 · Pilih Jadwal & Catatan</h5>
+                        <h5 class="serif fw-bold mb-3">04 · Pilih Jadwal & Catatan</h5>
                         <div class="row g-3 mb-3">
                             <div class="col-md-6">
                                 <label class="form-label small fw-semibold">Tanggal Kunjungan</label>
@@ -127,7 +197,7 @@
                     </div>
                 </div>
 
-                {{-- Kolom Kanan: Sidebar Ringkasan Reservasi --}}
+                {{-- Kolom Kanan: Ringkasan Reservasi --}}
                 <div class="col-lg-4">
                     <div class="summary-box">
                         <div class="text-uppercase text-muted mb-1" style="font-size: 0.68rem; letter-spacing: 2px;">PILIHAN CANTIKMU</div>
@@ -139,7 +209,8 @@
 
                         <div class="mb-3 small">
                             <div class="fw-bold fs-6" id="sum-layanan">Belum memilih layanan</div>
-                            <div class="text-muted" id="sum-stylist">Stylist: -</div>
+                            <div class="text-muted mt-1" id="sum-stylist">Stylist: -</div>
+                            <div class="text-muted mt-1" id="sum-addon" style="display: none;"></div>
                             <div class="text-muted" id="sum-jadwal">Jadwal: -</div>
                         </div>
 
@@ -164,23 +235,109 @@
     </div>
 
     <script>
+        let hargaLayananUtama = 0;
+
+        function hitungTotalPembayaran() {
+            let totalAddon = 0;
+            const namaAddonTerpilih = [];
+
+            document.querySelectorAll('.addon-checkbox:checked').forEach(cb => {
+                totalAddon += Number(cb.dataset.harga);
+                namaAddonTerpilih.push(cb.dataset.nama);
+            });
+
+            const totalSemua = hargaLayananUtama + totalAddon;
+            document.getElementById('sum-total').innerText = 'Rp' + totalSemua.toLocaleString('id-ID');
+
+            const sumAddonEl = document.getElementById('sum-addon');
+            const stepAddonEl = document.getElementById('step-addon');
+
+            if (namaAddonTerpilih.length > 0) {
+                sumAddonEl.style.display = 'block';
+                sumAddonEl.innerText = '+ Add-on: ' + namaAddonTerpilih.join(', ');
+                stepAddonEl.classList.add('active');
+            } else {
+                sumAddonEl.style.display = 'none';
+                sumAddonEl.innerText = '';
+                stepAddonEl.classList.remove('active');
+            }
+        }
+
+        function cariStylistSesuaiLayanan(namaLayanan, kategoriLayanan) {
+            const teks = (namaLayanan + ' ' + kategoriLayanan).toLowerCase();
+            const cards = Array.from(document.querySelectorAll('.stylist-card'));
+
+            let targetSpesialisasi = '';
+            if (teks.includes('haircut') || teks.includes('styling') || teks.includes('potong')) {
+                targetSpesialisasi = 'potong';
+            } else if (teks.includes('coloring') || teks.includes('spa') || teks.includes('treatment') || teks.includes('warna')) {
+                targetSpesialisasi = 'pewarnaan';
+            } else if (teks.includes('nail') || teks.includes('manicure') || teks.includes('pedicure') || teks.includes('kuku')) {
+                targetSpesialisasi = 'kuku';
+            } else if (teks.includes('make up') || teks.includes('makeup') || teks.includes('rias')) {
+                targetSpesialisasi = 'make up';
+            }
+
+            let terpilih = cards.find(c => targetSpesialisasi && c.dataset.spesialisasi.includes(targetSpesialisasi)) || cards[0];
+
+            cards.forEach(card => {
+                const badge = card.querySelector('.stylist-badge');
+                if (terpilih && card === terpilih) {
+                    card.classList.add('auto-selected');
+                    card.classList.remove('auto-dimmed');
+                    badge.className = 'badge bg-dark text-white rounded-pill px-3 py-2 stylist-badge';
+                    badge.innerText = '✓ Terpilih';
+                } else {
+                    card.classList.remove('auto-selected');
+                    card.classList.add('auto-dimmed');
+                    badge.className = 'badge bg-light text-muted border rounded-pill px-3 py-2 stylist-badge';
+                    badge.innerText = 'Spesialisasi Lain';
+                }
+            });
+
+            if (terpilih) {
+                document.getElementById('input-id-stylist').value = terpilih.dataset.id;
+                document.getElementById('sum-stylist').innerText = 'Bersama ' + terpilih.dataset.nama;
+                document.getElementById('stylist-helper-text').innerHTML =
+                    'Perawatan ini akan ditangani oleh <strong>' + terpilih.dataset.nama + '</strong>.';
+                document.getElementById('step-stylist').classList.add('active');
+                cekLangkahKonfirmasi();
+            }
+        }
+
         document.querySelectorAll('.layanan-radio').forEach(el => {
             el.addEventListener('change', function() {
+                hargaLayananUtama = Number(this.dataset.harga);
                 document.getElementById('sum-layanan').innerText = this.dataset.nama + ' (' + this.dataset.durasi + ' mnt)';
-                document.getElementById('sum-total').innerText = 'Rp' + Number(this.dataset.harga).toLocaleString('id-ID');
+
+                hitungTotalPembayaran();
+                cariStylistSesuaiLayanan(this.dataset.nama, this.dataset.kategori);
             });
         });
-        document.querySelectorAll('.stylist-radio').forEach(el => {
-            el.addEventListener('change', function() {
-                document.getElementById('sum-stylist').innerText = 'Bersama ' + this.dataset.nama;
-            });
+
+        document.querySelectorAll('.addon-checkbox').forEach(el => {
+            el.addEventListener('change', hitungTotalPembayaran);
         });
+
         document.getElementById('input-tanggal').addEventListener('change', updateJadwal);
         document.getElementById('input-jam').addEventListener('change', updateJadwal);
+
         function updateJadwal() {
             const tgl = document.getElementById('input-tanggal').value;
             const jam = document.getElementById('input-jam').value.substring(0, 5);
-            if(tgl) document.getElementById('sum-jadwal').innerText = tgl + ' · ' + jam + ' WIB';
+            if (tgl) {
+                document.getElementById('sum-jadwal').innerText = tgl + ' · ' + jam + ' WIB';
+                document.getElementById('step-jadwal').classList.add('active');
+                cekLangkahKonfirmasi();
+            }
+        }
+
+        function cekLangkahKonfirmasi() {
+            const sudahLayanan = document.getElementById('input-id-stylist').value !== '';
+            const sudahTanggal = document.getElementById('input-tanggal').value !== '';
+            if (sudahLayanan && sudahTanggal) {
+                document.getElementById('step-konfirmasi').classList.add('active');
+            }
         }
     </script>
 </body>
